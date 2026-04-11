@@ -12,34 +12,43 @@ router = APIRouter(prefix="/items", tags=["items"])
 
 @router.get("/", response_model=ItemsPublic)
 def read_items(
-    session: SessionDep, current_user: CurrentUser, skip: int = 0, limit: int = 100
+    session: SessionDep,
+    current_user: CurrentUser,
+    skip: int = 0,
+    limit: int = 100,
+    title: str | None = None,
 ) -> Any:
     """
     Retrieve items.
+    If title parameter is provided, filters items by title (case-insensitive partial match).
     """
 
     if current_user.is_superuser:
         count_statement = select(func.count()).select_from(Item)
-        count = session.exec(count_statement).one()
-        statement = (
-            select(Item).order_by(col(Item.created_at).desc()).offset(skip).limit(limit)
-        )
-        items = session.exec(statement).all()
+        statement = select(Item).order_by(col(Item.created_at).desc())
     else:
         count_statement = (
             select(func.count())
             .select_from(Item)
             .where(Item.owner_id == current_user.id)
         )
-        count = session.exec(count_statement).one()
         statement = (
             select(Item)
             .where(Item.owner_id == current_user.id)
             .order_by(col(Item.created_at).desc())
-            .offset(skip)
-            .limit(limit)
         )
-        items = session.exec(statement).all()
+
+    if title:
+        title_pattern = f"%{title}%"
+        count_statement = count_statement.where(
+            func.lower(Item.title).like(func.lower(title_pattern))
+        )
+        statement = statement.where(
+            func.lower(Item.title).like(func.lower(title_pattern))
+        )
+
+    count = session.exec(count_statement).one()
+    items = session.exec(statement.offset(skip).limit(limit)).all()
 
     items_public = [ItemPublic.model_validate(item) for item in items]
     return ItemsPublic(data=items_public, count=count)
